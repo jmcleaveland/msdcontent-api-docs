@@ -1,0 +1,874 @@
+openapi: 3.0.3
+
+info:
+  title: MSD Content — External Data API
+  version: '1.0.0'
+  description: |
+    Read-only REST API for querying MSD Content pages data from external systems
+    (Power BI, Salesforce, reporting tools, custom dashboards, etc.).
+
+    No WordPress session or cookie is required. Every request authenticates with a
+    static API key issued per user in the MSD Content admin settings.
+
+    ---
+
+    ### Base URL
+
+    The full endpoint path is:
+
+    ```
+    GET {siteUrl}/wp-json/msd/v1/export/pages
+    ```
+
+    Replace `{siteUrl}` with your WordPress installation base URL
+    (e.g. `https://msdcontent.example.com`). Set the `siteUrl` server variable in
+    Postman/Insomnia after importing this spec.
+
+    ---
+
+    ### Authentication
+
+    Pass the API key as a `key` query parameter on every request:
+
+    ```
+    GET /wp-json/msd/v1/export/pages?key=a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4
+    ```
+
+    Keys are 32-character hex strings. Generate and manage them in:
+    **WordPress Admin → Settings → MSD Content → API Keys**
+
+    A valid key grants full read access to all sites and all non-hidden fields.
+    Keys can be revoked instantly from the admin settings page.
+
+    ---
+
+    ### Filtering
+
+    Two styles are supported and may be mixed in the same request — all conditions are ANDed.
+
+    **Shorthand (equals only):** Pass any registered field key as a query parameter.
+
+    ```
+    ?build_status=Complete&sprint=Sprint+5
+    ```
+
+    **Structured (all six operators):** Use PHP bracket-notation indexed arrays.
+
+    ```
+    ?filter[0][field]=build_status&filter[0][op]=contains&filter[0][value]=prog
+    &filter[1][field]=staging_url&filter[1][op]=is_not_empty
+    ```
+
+    ---
+
+    ### User Enrichment
+
+    User-reference fields (e.g. `assigned_developer`, `business_owner`) are returned as
+    enriched objects by default. Add `?raw_users=1` to receive raw integer user IDs.
+
+    ---
+
+    ### Sprint Enrichment
+
+    The `sprint` field is stored as a plain label string in the database but is
+    automatically resolved to a `{label, start_date, end_date}` object using the site's
+    sprint schedule stored in post meta. Add `?raw_sprints=1` for the raw string.
+
+    Sprint filters (`?sprint=Sprint+5`) always match against the raw DB label — filtering
+    runs before enrichment, so this works regardless of the `raw_sprints` param.
+
+    ---
+
+    ### Multiselect Fields
+
+    Fields of type `multiselect` (e.g. `species`, `product_type`) are returned as
+    JSON-encoded strings. Parse them with `JSON.parse()` before use.
+
+    ```json
+    { "species": "[\"Cattle\",\"Poultry\"]" }
+    ```
+
+servers:
+  - url: '{siteUrl}/wp-json/msd/v1'
+    description: MSD Content WordPress installation
+    variables:
+      siteUrl:
+        default: 'https://your-site.com'
+        description: Base URL of the WordPress installation (no trailing slash)
+
+security:
+  - ApiKeyAuth: []
+
+paths:
+  /export/pages:
+    get:
+      operationId: getPages
+      summary: Query pages data
+      description: |
+        Returns a paginated list of pages records matching the supplied filters.
+
+        All filter conditions (shorthand and structured) are ANDed together.
+        User and sprint fields are enriched by default (see `raw_users` and `raw_sprints`).
+        The `fields` parameter limits which keys appear in each row.
+      parameters:
+        - $ref: '#/components/parameters/ApiKey'
+        - $ref: '#/components/parameters/SiteId'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Fields'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/Direction'
+        - $ref: '#/components/parameters/RawUsers'
+        - $ref: '#/components/parameters/RawSprints'
+        - $ref: '#/components/parameters/Filter'
+
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PagesResponse'
+              examples:
+                defaultAllSites:
+                  summary: Default — all sites, page 1 (enriched)
+                  value:
+                    data:
+                      - id: 123
+                        site_id: 45
+                        site_name: "Brand Site"
+                        page_name_english: "Home"
+                        staging_url: "https://staging.example.com/"
+                        prod_url: "https://example.com/"
+                        build_status: "Complete"
+                        design_status: "Ready for Build"
+                        assigned_developer:
+                          id: 12
+                          email: "dev@example.com"
+                          first_name: "John"
+                          last_name: "Smith"
+                        assigned_designer: null
+                        sprint:
+                          label: "Sprint 7"
+                          start_date: "2026-07-14"
+                          end_date: "2026-07-28"
+                        species: '["Cattle","Poultry"]'
+                        created_on: "2026-01-15 10:23:00"
+                        last_updated: "2026-05-20 14:30:00"
+                    pagination:
+                      page: 1
+                      per_page: 100
+                      total: 523
+                      total_pages: 6
+
+                rawOptions:
+                  summary: raw_users=1 and raw_sprints=1
+                  value:
+                    data:
+                      - id: 123
+                        site_id: 45
+                        site_name: "Brand Site"
+                        page_name_english: "Home"
+                        build_status: "Complete"
+                        assigned_developer: 12
+                        assigned_designer: null
+                        sprint: "Sprint 7"
+                        created_on: "2026-01-15 10:23:00"
+                    pagination:
+                      page: 1
+                      per_page: 100
+                      total: 523
+                      total_pages: 6
+
+                fieldSelected:
+                  summary: '?fields=id,site_id,site_name,page_name_english,build_status'
+                  value:
+                    data:
+                      - id: 123
+                        site_id: 45
+                        site_name: "Brand Site"
+                        page_name_english: "Home"
+                        build_status: "Complete"
+                    pagination:
+                      page: 1
+                      per_page: 100
+                      total: 523
+                      total_pages: 6
+
+                staleSprintLabel:
+                  summary: Sprint label with no matching schedule entry
+                  value:
+                    data:
+                      - id: 200
+                        site_id: 45
+                        site_name: "Brand Site"
+                        sprint:
+                          label: "Sprint 99"
+                          start_date: null
+                          end_date: null
+                    pagination:
+                      page: 1
+                      per_page: 100
+                      total: 1
+                      total_pages: 1
+
+                emptyResults:
+                  summary: No matching rows
+                  value:
+                    data: []
+                    pagination:
+                      page: 1
+                      per_page: 100
+                      total: 0
+                      total_pages: 0
+
+        '400':
+          description: Invalid request parameter
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                perPageTooLarge:
+                  summary: per_page > 100
+                  value:
+                    message: "per_page maximum is 100."
+                invalidSort:
+                  summary: Unknown sort field
+                  value:
+                    message: "Invalid sort field."
+                invalidDirection:
+                  summary: direction not asc or desc
+                  value:
+                    message: "direction must be asc or desc."
+                unknownOperator:
+                  summary: Unrecognised filter operator
+                  value:
+                    message: "Unknown operator: starts_with."
+
+        '401':
+          description: Missing or invalid API key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                missingKey:
+                  summary: key param not provided
+                  value:
+                    message: "API key is required."
+                invalidKey:
+                  summary: key does not match any user
+                  value:
+                    message: "Invalid API key."
+
+components:
+
+  # ─── Security ──────────────────────────────────────────────────────────────
+
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: query
+      name: key
+      description: |
+        32-character hex API key. Generate and revoke keys in
+        WordPress Admin → Settings → MSD Content → API Keys.
+
+  # ─── Reusable Parameters ───────────────────────────────────────────────────
+
+  parameters:
+
+    ApiKey:
+      name: key
+      in: query
+      required: true
+      description: API key for authentication. 32-character hex string.
+      schema:
+        type: string
+        minLength: 32
+        maxLength: 32
+      example: a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4
+
+    SiteId:
+      name: site_id
+      in: query
+      required: false
+      description: |
+        Filter results to a single site by its WordPress post ID.
+        Omit to return pages across all sites.
+      schema:
+        type: integer
+        minimum: 1
+      example: 45
+
+    Page:
+      name: page
+      in: query
+      required: false
+      description: Pagination page number. Starts at 1.
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+
+    PerPage:
+      name: per_page
+      in: query
+      required: false
+      description: Number of rows per page. Maximum 100.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 100
+
+    Fields:
+      name: fields
+      in: query
+      required: false
+      description: |
+        Comma-separated list of field keys to include in each row.
+        Omit to return all non-hidden fields.
+        Unknown field keys are silently ignored (no error).
+
+        The response only contains the keys you request — `id` and `site_id` are
+        not automatically included; add them explicitly if needed.
+
+        Example: `fields=id,site_id,site_name,page_name_english,build_status`
+      schema:
+        type: string
+      example: 'id,site_id,site_name,page_name_english,build_status,sprint,assigned_developer'
+
+    Sort:
+      name: sort
+      in: query
+      required: false
+      description: |
+        Field key to sort results by. Accepts the registry field key (e.g. `created_on`)
+        or its database column alias (e.g. `created_at`) interchangeably.
+
+        Common values: `page_name_english`, `build_status`, `created_on` (or `created_at`),
+        `last_updated`, `sprint`, `page_priority`, `loc_status`
+      schema:
+        type: string
+        default: created_at
+      example: page_name_english
+
+    Direction:
+      name: direction
+      in: query
+      required: false
+      description: Sort direction.
+      schema:
+        type: string
+        enum: [asc, desc]
+        default: desc
+
+    RawUsers:
+      name: raw_users
+      in: query
+      required: false
+      description: |
+        Set to `1` to return raw WordPress user ID integers instead of enriched user objects.
+
+        **Default (raw_users=0):**
+        ```json
+        "assigned_developer": { "id": 12, "email": "dev@example.com", "first_name": "John", "last_name": "Smith" }
+        ```
+
+        **raw_users=1:**
+        ```json
+        "assigned_developer": 12
+        ```
+
+        Null fields remain null in both modes.
+      schema:
+        type: integer
+        enum: [0, 1]
+        default: 0
+
+    RawSprints:
+      name: raw_sprints
+      in: query
+      required: false
+      description: |
+        Set to `1` to return the raw sprint label string instead of the enriched sprint object.
+
+        **Default (raw_sprints=0):**
+        ```json
+        "sprint": { "label": "Sprint 5", "start_date": "2026-05-01", "end_date": "2026-05-14" }
+        ```
+
+        **raw_sprints=1:**
+        ```json
+        "sprint": "Sprint 5"
+        ```
+
+        When `sprint` is null or empty in the database it is returned as `null` in both modes.
+
+        Sprint **filtering** (`?sprint=Sprint+5` or structured `filter[n][op]=equals`) always
+        operates against the raw label value regardless of this parameter.
+      schema:
+        type: integer
+        enum: [0, 1]
+        default: 0
+
+    Filter:
+      name: filter
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      description: |
+        Structured filter array. Each entry is an object with `field`, `op`, and optionally `value`.
+        Multiple entries are ANDed. Can be combined with shorthand filters.
+
+        **URL format (PHP bracket notation):**
+        ```
+        filter[0][field]=build_status&filter[0][op]=equals&filter[0][value]=Complete
+        filter[1][field]=staging_url&filter[1][op]=is_not_empty
+        ```
+
+        **Supported operators:**
+
+        | Operator | Description | Value required |
+        |---|---|---|
+        | `equals` | Exact match | Yes |
+        | `not_equals` | Does not match | Yes |
+        | `contains` | Field value contains substring | Yes |
+        | `not_contains` | Field value does not contain substring | Yes |
+        | `is_empty` | Field is NULL or empty string | No |
+        | `is_not_empty` | Field is not NULL and not empty string | No |
+
+        **Shorthand alternative (equals only):**
+        Pass any field key directly as a query param: `?build_status=Complete`
+
+        Structured and shorthand filters may be mixed in the same request — all are ANDed.
+      schema:
+        type: array
+        items:
+          type: object
+          required: [field, op]
+          properties:
+            field:
+              type: string
+              description: Registry field key (e.g. build_status, page_name_english, sprint)
+              example: build_status
+            op:
+              type: string
+              enum: [equals, not_equals, contains, not_contains, is_empty, is_not_empty]
+              description: Filter operator
+              example: contains
+            value:
+              type: string
+              description: Comparison value. Omit for is_empty and is_not_empty operators.
+              example: prog
+
+  # ─── Schemas ───────────────────────────────────────────────────────────────
+
+  schemas:
+
+    PagesResponse:
+      type: object
+      required: [data, pagination]
+      properties:
+        data:
+          type: array
+          description: Array of page rows matching the query
+          items:
+            $ref: '#/components/schemas/PageRow'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+
+    Pagination:
+      type: object
+      required: [page, per_page, total, total_pages]
+      properties:
+        page:
+          type: integer
+          description: Current page number
+          example: 1
+        per_page:
+          type: integer
+          description: Rows per page for this response
+          example: 100
+        total:
+          type: integer
+          description: Total number of matching rows across all pages
+          example: 523
+        total_pages:
+          type: integer
+          description: Total number of pages at the current per_page setting
+          example: 6
+
+    UserObject:
+      type: object
+      description: |
+        Enriched WordPress user. Returned for user-reference fields when `raw_users=0`
+        (the default). When `raw_users=1`, these fields return a raw integer instead.
+      required: [id, email, first_name, last_name]
+      properties:
+        id:
+          type: integer
+          description: WordPress user ID
+          example: 12
+        email:
+          type: string
+          format: email
+          example: john.smith@example.com
+        first_name:
+          type: string
+          example: John
+        last_name:
+          type: string
+          example: Smith
+
+    SprintObject:
+      type: object
+      description: |
+        Enriched sprint entry. Returned for the `sprint` field when `raw_sprints=0`
+        (the default). When `raw_sprints=1`, the sprint field is a plain string.
+
+        `start_date` and `end_date` are null when the label has no matching entry
+        in the site's sprint schedule (stale label or site has no schedule configured).
+      required: [label]
+      properties:
+        label:
+          type: string
+          description: Sprint label as stored in the database
+          example: Sprint 7
+        start_date:
+          type: string
+          nullable: true
+          description: Sprint start date (YYYY-MM-DD)
+          example: '2026-07-14'
+        end_date:
+          type: string
+          nullable: true
+          description: Sprint end date (YYYY-MM-DD)
+          example: '2026-07-28'
+
+    ErrorResponse:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+          description: Human-readable description of the error
+          example: Invalid API key.
+
+    PageRow:
+      type: object
+      description: |
+        A single pages record. All fields are nullable.
+
+        **Field presence:** A field may be absent if excluded by the `?fields=` parameter.
+        A field present but null means it has not been populated in the database.
+
+        **User fields** are `UserObject | null` by default, or `integer | null` when `?raw_users=1`.
+
+        **Sprint field** is `SprintObject | null` by default, or `string | null` when `?raw_sprints=1`.
+
+        **Multiselect fields** (species, product_type, etc.) are returned as JSON-encoded
+        strings. Parse them with `JSON.parse()` before use.
+      properties:
+
+        # ── Identifiers ─────────────────────────────────────────────────────
+        id:
+          type: integer
+          description: Primary key
+          example: 123
+        site_id:
+          type: integer
+          description: WordPress post ID of the parent msd_site record
+          example: 45
+        site_name:
+          type: string
+          nullable: true
+          description: Title of the parent site (from wp_posts.post_title)
+          example: Brand Site
+
+        # ── Identity / Name ──────────────────────────────────────────────────
+        page_name_english:
+          type: string
+          nullable: true
+          description: Canonical English page title — primary identifier
+          example: Home
+        page_name_market:
+          type: string
+          nullable: true
+          description: Page title in the local market language
+
+        # ── URLs ────────────────────────────────────────────────────────────
+        staging_url:
+          type: string
+          nullable: true
+          description: Page URL in the staging environment
+          example: 'https://staging.example.com/'
+        prod_url:
+          type: string
+          nullable: true
+          description: Live production page URL
+          example: 'https://example.com/about/'
+        legacy_url:
+          type: string
+          nullable: true
+          description: URL of the original/legacy page being migrated
+        figma_url:
+          type: string
+          nullable: true
+          description: Figma design file URL
+        build_ticket_url:
+          type: string
+          nullable: true
+          description: Jira or build ticket URL
+
+        # ── People ──────────────────────────────────────────────────────────
+        business_owner:
+          nullable: true
+          description: Responsible business owner. UserObject (default) or integer (raw_users=1).
+          oneOf:
+            - $ref: '#/components/schemas/UserObject'
+            - type: integer
+        business_owner_manager:
+          nullable: true
+          description: Manager of the business owner. UserObject or integer.
+          oneOf:
+            - $ref: '#/components/schemas/UserObject'
+            - type: integer
+        assigned_designer:
+          nullable: true
+          description: Designer assigned to this page. UserObject or integer.
+          oneOf:
+            - $ref: '#/components/schemas/UserObject'
+            - type: integer
+        assigned_developer:
+          nullable: true
+          description: Developer assigned to this page. UserObject or integer.
+          oneOf:
+            - $ref: '#/components/schemas/UserObject'
+            - type: integer
+        marketing_reviewer:
+          nullable: true
+          description: Assigned marketing reviewer. UserObject or integer.
+          oneOf:
+            - $ref: '#/components/schemas/UserObject'
+            - type: integer
+        marketing_certifier:
+          nullable: true
+          description: Marketing review certifier. UserObject or integer.
+          oneOf:
+            - $ref: '#/components/schemas/UserObject'
+            - type: integer
+        marketing_final_certifier:
+          nullable: true
+          description: Final marketing certification authority. UserObject or integer.
+          oneOf:
+            - $ref: '#/components/schemas/UserObject'
+            - type: integer
+        technical_reviewer:
+          nullable: true
+          description: Technical reviewer. UserObject or integer.
+          oneOf:
+            - $ref: '#/components/schemas/UserObject'
+            - type: integer
+        legal_reviewer:
+          nullable: true
+          description: Legal reviewer. UserObject or integer.
+          oneOf:
+            - $ref: '#/components/schemas/UserObject'
+            - type: integer
+        regulatory_reviewer:
+          nullable: true
+          description: Regulatory reviewer. UserObject or integer.
+          oneOf:
+            - $ref: '#/components/schemas/UserObject'
+            - type: integer
+        doc_owner_post_cert:
+          nullable: true
+          description: Document owner post-certification. UserObject or integer.
+          oneOf:
+            - $ref: '#/components/schemas/UserObject'
+            - type: integer
+
+        # ── Priority / Source ────────────────────────────────────────────────
+        page_priority:
+          type: string
+          nullable: true
+          description: 'Business priority. Values: Not Set | MVP | Should Have | Nice to Have | Backlog'
+          example: MVP
+        page_source:
+          type: string
+          nullable: true
+          description: 'Source system. Values: Not Set | CCL | MyPet | Products | PFH | Other L&S | New | Other | Campaign'
+
+        # ── Content Attributes ───────────────────────────────────────────────
+        has_form:
+          type: string
+          nullable: true
+          description: 'Whether the page contains a form. Values: Not Set | Yes | No'
+        has_video:
+          type: string
+          nullable: true
+          description: 'Whether the page contains a video. Values: Not Set | Yes | No'
+        has_icb:
+          type: string
+          nullable: true
+          description: 'Whether the page contains an Interactive Content Block. Values: Not Set | Yes | No'
+
+        # ── Schedule ────────────────────────────────────────────────────────
+        sprint:
+          nullable: true
+          description: |
+            Sprint assignment. SprintObject (default) or plain string (raw_sprints=1).
+            Null when no sprint is assigned.
+          oneOf:
+            - $ref: '#/components/schemas/SprintObject'
+            - type: string
+
+        # ── Access ──────────────────────────────────────────────────────────
+        protected_content:
+          type: string
+          nullable: true
+          description: 'Access control method. Values: Not Set | Open | Connect Login | Segment | Connect and Segment | Modal Confirmation'
+        access_group:
+          type: string
+          nullable: true
+          description: Site-specific access group (options vary per site configuration)
+        page_category:
+          type: string
+          nullable: true
+          description: 'Content category. Values: Article | Video | Webinar | Podcast | Clinical Study | Calculator | Guide / Manual | Reference Sheet | eBook / Brochure | Infographic | Presentation | Social Media Asset | Marketing Asset | Product | Campaign | Unknown | Not Set'
+        archetype:
+          type: string
+          nullable: true
+          description: 'Primary audience archetype. Values: Producer (Farmer) | Pet Owner | Veterinarian (Animal Health Professional) | Equine Owners and Professionals | Corporate | Not Set'
+
+        # ── Taxonomy (multiselect → JSON-encoded string) ─────────────────────
+        species:
+          type: string
+          nullable: true
+          description: |
+            Target animal species. JSON-encoded array — parse with JSON.parse() before use.
+            Possible values in array: Cattle, Poultry, Swine, Ruminants, Horse, Companion Animal, Fish, Exotic, Not Set, None
+          example: '["Cattle","Poultry"]'
+        sub_species:
+          type: string
+          nullable: true
+          description: 'Sub-species refinement. JSON-encoded array. E.g. Beef, Dairy, Broilers, Dog, Cat, Shrimp'
+          example: '["Beef","Dairy"]'
+        product_type:
+          type: string
+          nullable: true
+          description: 'Product category. JSON-encoded array. Values: Implants | Medicated Feed | Pharmaceuticals | Technology | Vaccines | Other | Not Set | None'
+          example: '["Vaccines"]'
+        product_indication:
+          type: string
+          nullable: true
+          description: Therapeutic indication(s). JSON-encoded array.
+        product_condition:
+          type: string
+          nullable: true
+          description: Product conditions. JSON-encoded array.
+        product_family:
+          type: string
+          nullable: true
+          description: Product / brand family names. JSON-encoded array.
+          example: '["BRAVECTO®","NOBIVAC®"]'
+        product_class:
+          type: string
+          nullable: true
+          description: 'Product class. JSON-encoded array. Values: Analgesic | Anesthetic | Anti-inflammatory | Antiinfective | Antiparasitic | Disinfectant | Growth | Hormonal | Immunological | Nutritional | Reproductive | Sedative | Other | Technology - Diagnostic | Technology - Monitoring | Technology - Tagging | Technology - Applicator | Not Set | None'
+
+        # ── Design ──────────────────────────────────────────────────────────
+        design_status:
+          type: string
+          nullable: true
+          description: 'Values: Not Needed | Ready for Design | In Progress | Blocked | In Peer Review | Build Team Review | Ready for Build'
+
+        # ── Build ────────────────────────────────────────────────────────────
+        build_status:
+          type: string
+          nullable: true
+          description: 'Values: Not Needed | Not Started | In Progress | Blocked | QA Review | Complete'
+          example: In Progress
+
+        # ── Localization & Compliance ────────────────────────────────────────
+        loc_status:
+          type: string
+          nullable: true
+          description: 'Market Review / Localization Status. Values: Not Started | On Time | Running Late | At Risk | Blocked | Complete'
+        existing_veeva_code:
+          type: string
+          nullable: true
+          description: Existing Veeva job code for legacy content
+        new_veeva_code:
+          type: string
+          nullable: true
+          description: New Veeva job code assigned for this project
+        review_tier:
+          type: string
+          nullable: true
+          description: 'Compliance review complexity. Values: Not Set | Not Needed | Tier 1 | Tier 2 | Tier 3'
+
+        # ── PMR Status ───────────────────────────────────────────────────────
+        marketing_pmr_status:
+          type: string
+          nullable: true
+          description: 'Values: Not Started | Not Needed | On Time | Running Late | At Risk | Blocked | Complete'
+        technical_pmr_status:
+          type: string
+          nullable: true
+          description: 'Values: Not Started | Not Needed | On Time | Running Late | At Risk | Blocked | Complete'
+        legal_pmr_status:
+          type: string
+          nullable: true
+          description: 'Values: Not Started | Not Needed | On Time | Running Late | At Risk | Blocked | Complete'
+        regulatory_pmr_status:
+          type: string
+          nullable: true
+          description: 'Values: Not Started | Not Needed | On Time | Running Late | At Risk | Blocked | Complete'
+        overall_pmr_status:
+          type: string
+          nullable: true
+          description: 'Values: Not Needed | Not Started | Draft | Uploaded | In Review | Amends Needed | Done'
+
+        # ── DMS / UAT ────────────────────────────────────────────────────────
+        dms_status:
+          type: string
+          nullable: true
+          description: 'Digital Management System review status. Values: Not Started | On Time | Running Late | At Risk | Blocked | Complete'
+        ready_for_uat:
+          type: string
+          nullable: true
+          description: 'Values: No | Yes'
+
+        # ── System (computed) ────────────────────────────────────────────────
+        resolved_status:
+          type: string
+          nullable: true
+          description: 'Server-computed rollup status. Values: planning | On Time | Running Late | At Risk | Blocked | Complete | Exclude'
+
+        # ── AI ───────────────────────────────────────────────────────────────
+        ai_summary:
+          type: string
+          nullable: true
+          description: Claude-generated summary of page content (auto-populated by AI Analysis tool)
+
+        # ── System Fields ────────────────────────────────────────────────────
+        created_on:
+          type: string
+          nullable: true
+          description: UTC timestamp when the record was created (YYYY-MM-DD HH:MM:SS)
+          example: '2026-01-15 10:23:00'
+        last_updated:
+          type: string
+          nullable: true
+          description: UTC timestamp of the last modification (YYYY-MM-DD HH:MM:SS)
+          example: '2026-05-20 14:30:00'
+        last_updated_by:
+          type: string
+          nullable: true
+          description: WordPress user ID of the last editor (returned as a numeric string from the database)
+          example: '12'
